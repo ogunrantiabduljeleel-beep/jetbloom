@@ -1,0 +1,532 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  Search,
+  Clapperboard,
+  Bookmark,
+  Sparkles,
+  Play,
+  Plus,
+  Check,
+  X,
+  LogIn,
+  UserPlus,
+  LogOut,
+  Film,
+  Tv,
+  Leaf,
+  Star,
+  Clock3,
+  CalendarDays,
+} from 'lucide-react';
+
+type MediaType = 'movie' | 'tv';
+type Media = {
+  id: number;
+  title?: string;
+  name?: string;
+  poster_path: string | null;
+  backdrop_path?: string | null;
+  overview?: string;
+  tagline?: string;
+  release_date?: string;
+  first_air_date?: string;
+  media_type?: MediaType | 'person';
+  vote_average?: number;
+  genre_ids?: number[];
+  genres?: Genre[];
+  runtime?: number;
+  episode_run_time?: number[];
+  number_of_seasons?: number;
+  number_of_episodes?: number;
+  status?: string;
+};
+type User = { id: string; name: string; email: string };
+type Genre = { id: number; name: string };
+type WatchItem = {
+  tmdbId: number;
+  mediaType: MediaType;
+  title: string;
+  posterPath?: string | null;
+  releaseDate?: string | null;
+};
+type TrailerVideo = {
+  key: string;
+  site: string;
+  type: string;
+  official?: boolean;
+};
+type ApiError = { error?: string };
+type TmdbDetails = Media & { videos?: TrailerVideo[] };
+
+const API = '/api';
+const image = (path?: string | null, size = 'w500') =>
+  path ? `https://image.tmdb.org/t/p/${size}${path}` : '';
+const titleOf = (media: Media) => media.title || media.name || 'Untitled';
+const mediaTypeOf = (media: Media): MediaType =>
+  media.media_type === 'tv' || (!media.title && !!media.name) ? 'tv' : 'movie';
+
+async function readJson<T>(response: Response): Promise<T> {
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = (data as ApiError)?.error;
+    throw new Error(error || `Request failed (${response.status}).`);
+  }
+  return data as T;
+}
+
+export default function App() {
+  const [type, setType] = useState<MediaType>('movie');
+  const [items, setItems] = useState<Media[]>([]);
+  const [genres, setGenres] = useState<Genre[]>([]);
+  const [genre, setGenre] = useState('');
+  const [search, setSearch] = useState('');
+  const [activeSearch, setActiveSearch] = useState('');
+  const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
+  const [user, setUser] = useState<User | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [pendingSave, setPendingSave] = useState<Media | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [watchlistLoading, setWatchlistLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [selected, setSelected] = useState<Media | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState('');
+  const [trailer, setTrailer] = useState('');
+  const [trailerUnavailable, setTrailerUnavailable] = useState(false);
+  const [showWatchlist, setShowWatchlist] = useState(false);
+  const [savingKey, setSavingKey] = useState('');
+  const detailsRequestId = useRef(0);
+
+  const loadWatchlist = async () => {
+    setWatchlistLoading(true);
+    try {
+      const response = await fetch(`${API}/watchlist`, { credentials: 'include' });
+      const data = await readJson<{ items: WatchItem[] }>(response);
+      setWatchlist(Array.isArray(data.items) ? data.items : []);
+      return Array.isArray(data.items) ? data.items : [];
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not load your watchlist.');
+      return [];
+    } finally {
+      setWatchlistLoading(false);
+    }
+  };
+
+  const persistWatchlistItem = async (media: Media) => {
+    const mediaType = mediaTypeOf(media);
+    const key = `${mediaType}-${media.id}`;
+    setSavingKey(key);
+    try {
+      const response = await fetch(`${API}/watchlist`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tmdbId: media.id,
+          mediaType,
+          title: titleOf(media),
+          posterPath: media.poster_path,
+          releaseDate: media.release_date || media.first_air_date || null,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 409) {
+        await loadWatchlist();
+        setMessage('This title is already in your watchlist.');
+        return;
+      }
+      if (!response.ok) throw new Error((data as ApiError).error || 'Could not save this title.');
+      await loadWatchlist();
+      setMessage('Added to your watchlist.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not save this title.');
+    } finally {
+      setSavingKey('');
+    }
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadTitles = async () => {
+      setLoading(true);
+      try {
+        const url = activeSearch
+          ? `${API}/tmdb/search?query=${encodeURIComponent(activeSearch)}`
+          : `${API}/tmdb/discover/${type}${genre ? `?with_genres=${encodeURIComponent(genre)}` : ''}`;
+        const response = await fetch(url, { signal: controller.signal });
+        const data = await readJson<{ results: Media[] }>(response);
+        const results = Array.isArray(data.results) ? data.results : [];
+        setItems(results.filter((media) => media.media_type !== 'person' && (media.poster_path || media.backdrop_path)));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setItems([]);
+        setMessage(error instanceof Error ? error.message : 'Could not load titles.');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    void loadTitles();
+    return () => controller.abort();
+  }, [type, genre, activeSearch]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadGenres = async () => {
+      try {
+        const response = await fetch(`${API}/tmdb/genres/${type}`, { signal: controller.signal });
+        const data = await readJson<{ genres: Genre[] }>(response);
+        setGenres(Array.isArray(data.genres) ? data.genres : []);
+      } catch {
+        if (!controller.signal.aborted) setGenres([]);
+      }
+    };
+    void loadGenres();
+    return () => controller.abort();
+  }, [type]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const restoreSession = async () => {
+      try {
+        const response = await fetch(`${API}/auth/me`, { credentials: 'include' });
+        if (!response.ok) return;
+        const data = await readJson<{ user: User }>(response);
+        if (!cancelled && data.user) {
+          setUser(data.user);
+          await loadWatchlist();
+        }
+      } catch {
+        // An unauthenticated visitor is expected to receive a 401 here.
+      }
+    };
+    void restoreSession();
+    return () => { cancelled = true; };
+    // Session restoration runs once when the application starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSelected(null);
+        setAuthOpen(false);
+        setPendingSave(null);
+      }
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, []);
+
+  const submitAuth = async (event: FormEvent) => {
+    event.preventDefault();
+    setAuthError('');
+    setAuthSubmitting(true);
+    try {
+      const endpoint = authMode === 'login' ? 'login' : 'register';
+      const body = authMode === 'login'
+        ? { email: authEmail, password: authPassword }
+        : { name: authName, email: authEmail, password: authPassword };
+      const response = await fetch(`${API}/auth/${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+      });
+      const data = await readJson<{ user: User }>(response);
+      const itemToSave = pendingSave;
+      setUser(data.user);
+      setAuthOpen(false);
+      setAuthPassword('');
+      setPendingSave(null);
+      await loadWatchlist();
+      if (itemToSave) await persistWatchlistItem(itemToSave);
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const openAuth = (mode: 'login' | 'register' = 'login') => {
+    setAuthMode(mode);
+    setAuthError('');
+    setAuthOpen(true);
+  };
+
+  const closeAuth = () => {
+    setAuthOpen(false);
+    setAuthError('');
+    setPendingSave(null);
+  };
+
+  const logout = async () => {
+    try {
+      await fetch(`${API}/auth/logout`, { method: 'POST', credentials: 'include' });
+    } catch {
+      // Clear the local session view even if the API is temporarily unavailable.
+    } finally {
+      setUser(null);
+      setWatchlist([]);
+      setShowWatchlist(false);
+      setMessage('You have signed out.');
+    }
+  };
+
+  const isSaved = (media: Media) =>
+    watchlist.some((item) => item.tmdbId === media.id && item.mediaType === mediaTypeOf(media));
+
+  const addToWatchlist = async (media: Media) => {
+    if (!user) {
+      setPendingSave(media);
+      setSelected(null);
+      openAuth('login');
+      setAuthError('Sign in or create an account to save this title.');
+      return;
+    }
+    await persistWatchlistItem(media);
+  };
+
+  const removeFromWatchlist = async (item: WatchItem) => {
+    try {
+      const response = await fetch(`${API}/watchlist/${item.mediaType}/${item.tmdbId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      await readJson<{ removed: boolean }>(response);
+      await loadWatchlist();
+      setMessage('Removed from your watchlist.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not remove this title.');
+    }
+  };
+
+  const openDetails = async (media: Media) => {
+    const requestId = ++detailsRequestId.current;
+    setSelected(media);
+    setDetailsLoading(true);
+    setDetailsError('');
+    setTrailer('');
+    setTrailerUnavailable(false);
+    try {
+      const response = await fetch(`${API}/tmdb/${mediaTypeOf(media)}/${media.id}`);
+      const details = await readJson<TmdbDetails>(response);
+      if (detailsRequestId.current !== requestId) return;
+      setSelected((current) => current && current.id === media.id
+        ? { ...current, ...details, media_type: mediaTypeOf(media) }
+        : current);
+      const videos = Array.isArray(details.videos) ? details.videos : [];
+      const video = videos.find((item) => item.site === 'YouTube' && item.type === 'Trailer' && item.official)
+        || videos.find((item) => item.site === 'YouTube' && item.type === 'Trailer')
+        || videos.find((item) => item.site === 'YouTube' && item.type === 'Teaser');
+      if (video?.key) {
+        setTrailer(`https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.key)}?rel=0&playsinline=1`);
+      } else {
+        setTrailerUnavailable(true);
+      }
+    } catch (error) {
+      if (detailsRequestId.current === requestId) {
+        setDetailsError(error instanceof Error ? error.message : 'Could not load title details.');
+        setTrailerUnavailable(true);
+      }
+    } finally {
+      if (detailsRequestId.current === requestId) setDetailsLoading(false);
+    }
+  };
+
+  const closeDetails = () => {
+    detailsRequestId.current += 1;
+    setSelected(null);
+    setDetailsLoading(false);
+  };
+
+  const submitSearch = (event: FormEvent) => {
+    event.preventDefault();
+    setGenre('');
+    setActiveSearch(search.trim());
+  };
+
+  const selectGenre = (nextGenre: string) => {
+    setGenre(nextGenre);
+    setActiveSearch('');
+    setSearch('');
+  };
+
+  const changeMediaType = (nextType: MediaType) => {
+    setType(nextType);
+    setGenre('');
+    setActiveSearch('');
+    setSearch('');
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#top" aria-label="JetBloom home">
+          <span className="brand-mark"><Leaf size={20} /></span>
+          <span>jet<span>bloom</span></span>
+        </a>
+        <nav aria-label="Main navigation">
+          <button className={!showWatchlist ? 'nav-active' : ''} onClick={() => setShowWatchlist(false)}>Discover</button>
+          <button className={showWatchlist ? 'nav-active' : ''} onClick={() => { setShowWatchlist(true); if (user) void loadWatchlist(); }}>My watchlist</button>
+        </nav>
+        <div className="top-actions">
+          {user ? <>
+            <span className="user-greeting">Hi, {user.name.split(' ')[0]}</span>
+            <button className="icon-button" onClick={() => void logout()} title="Sign out" aria-label="Sign out"><LogOut size={18} /></button>
+          </> : <>
+            <button className="sign-up" onClick={() => openAuth('register')}><UserPlus size={16} /> Sign up</button>
+            <button className="sign-in" onClick={() => openAuth('login')}><LogIn size={16} /> Sign in</button>
+          </>}
+        </div>
+      </header>
+
+      <main id="top">
+        {!showWatchlist ? <>
+          <section className="hero">
+            <div className="hero-content">
+              <div className="eyebrow"><Sparkles size={14} /> YOUR NEXT STORY STARTS HERE</div>
+              <h1>Find your next<br /><em>favourite story.</em></h1>
+              <p>Explore films and series worth your time. Discover trailers, find hidden gems and keep everything you want to watch in one place.</p>
+              <form className="search-bar" onSubmit={submitSearch}>
+                <Search size={19} />
+                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search movies, TV shows..." aria-label="Search movies and TV shows" />
+                <button type="submit">Search</button>
+              </form>
+              <div className="hero-proof">
+                <span><Clapperboard size={15} /> Movies &amp; series</span>
+                <span><Bookmark size={15} /> Your personal watchlist</span>
+              </div>
+            </div>
+            <div className="hero-art" aria-hidden="true">
+              <div className="orbit orbit-one" />
+              <div className="orbit orbit-two" />
+              <div className="hero-poster poster-back" />
+              <div className="hero-poster poster-front"><span>STORIES<br />TO DISCOVER</span><Play size={28} fill="currentColor" /></div>
+              <div className="floating-note"><Sparkles size={15} /> A world of stories</div>
+            </div>
+          </section>
+
+          <section className="catalog-section">
+            <div className="section-heading">
+              <div><div className="eyebrow muted">CURATED FOR YOUR NEXT NIGHT IN</div><h2>Explore the collection</h2></div>
+              <div className="type-switch">
+                <button className={type === 'movie' ? 'selected' : ''} onClick={() => changeMediaType('movie')}><Film size={15} /> Movies</button>
+                <button className={type === 'tv' ? 'selected' : ''} onClick={() => changeMediaType('tv')}><Tv size={15} /> TV Shows</button>
+              </div>
+            </div>
+            <div className="filter-row">
+              <div className="genre-list">
+                <button className={!genre ? 'genre active' : 'genre'} onClick={() => selectGenre('')}>All genres</button>
+                {genres.map((item) => <button key={item.id} className={genre === String(item.id) ? 'genre active' : 'genre'} onClick={() => selectGenre(String(item.id))}>{item.name}</button>)}
+              </div>
+              {activeSearch && <button className="clear-search" onClick={() => { setActiveSearch(''); setSearch(''); }}><X size={14} /> Clear search: {activeSearch}</button>}
+            </div>
+
+            {loading ? <div className="loading-grid">{Array.from({ length: 8 }).map((_, index) => <div className="skeleton" key={index} />)}</div>
+              : items.length ? <div className="movie-grid">
+                {items.slice(0, 20).map((media) => {
+                  const saved = isSaved(media);
+                  const key = `${mediaTypeOf(media)}-${media.id}`;
+                  return <article className="movie-card" key={key}>
+                    <button className="poster-button" onClick={() => void openDetails(media)} aria-label={`View details for ${titleOf(media)}`}>
+                      {media.poster_path ? <img src={image(media.poster_path)} alt={`${titleOf(media)} poster`} loading="lazy" /> : <span className="poster-placeholder"><Film size={30} /></span>}
+                      <span className="poster-overlay"><Play size={30} fill="currentColor" /> View details</span>
+                    </button>
+                    <div className="movie-info">
+                      <div>
+                        <h3>{titleOf(media)}</h3>
+                        <p>{(media.release_date || media.first_air_date || '').slice(0, 4) || 'Release date TBA'} <span>·</span> {mediaTypeOf(media) === 'movie' ? 'Movie' : 'TV series'}</p>
+                      </div>
+                      <button className={saved ? 'save-button saved' : 'save-button'} onClick={() => void addToWatchlist(media)} title={saved ? 'Already saved' : 'Add to watchlist'} aria-label={saved ? `${titleOf(media)} is saved` : `Add ${titleOf(media)} to watchlist`} disabled={savingKey === key}>
+                        {saved ? <Check size={17} /> : <Plus size={17} />}
+                      </button>
+                    </div>
+                  </article>;
+                })}
+              </div> : <div className="empty-state"><Film size={30} /><h3>No titles found</h3><p>Try another search or genre.</p></div>}
+          </section>
+        </> : <section className="watchlist-page">
+          <div className="eyebrow muted">YOUR PERSONAL COLLECTION</div>
+          <h1>My <em>watchlist.</em></h1>
+          <p className="page-intro">All the stories you want to come back to, in one place.</p>
+          {!user ? <div className="empty-state"><Bookmark size={32} /><h3>Your watchlist starts here</h3><p>Sign in to save films and series you want to watch.</p><button className="primary-button" onClick={() => openAuth('register')}>Create your account</button></div>
+            : watchlistLoading ? <div className="loading-grid">{Array.from({ length: 4 }).map((_, index) => <div className="skeleton" key={index} />)}</div>
+              : watchlist.length ? <div className="movie-grid">
+                {watchlist.map((item) => {
+                  const media: Media = { id: item.tmdbId, media_type: item.mediaType, title: item.title, poster_path: item.posterPath || null, release_date: item.releaseDate || undefined };
+                  return <article className="movie-card" key={`${item.mediaType}-${item.tmdbId}`}>
+                    <button className="poster-button" onClick={() => void openDetails(media)} aria-label={`View details for ${item.title}`}>
+                      {item.posterPath ? <img src={image(item.posterPath)} alt={`${item.title} poster`} loading="lazy" /> : <span className="poster-placeholder"><Film size={30} /></span>}
+                      <span className="poster-overlay"><Play size={30} fill="currentColor" /> View details</span>
+                    </button>
+                    <div className="movie-info">
+                      <div><h3>{item.title}</h3><p>{item.mediaType === 'movie' ? 'Movie' : 'TV series'}</p></div>
+                      <button className="save-button saved" onClick={() => void removeFromWatchlist(item)} title="Remove from watchlist" aria-label={`Remove ${item.title} from watchlist`}><X size={17} /></button>
+                    </div>
+                  </article>;
+                })}
+              </div> : <div className="empty-state"><Bookmark size={32} /><h3>Your watchlist is waiting</h3><p>Browse the collection and save titles you want to watch.</p><button className="primary-button" onClick={() => setShowWatchlist(false)}>Explore titles</button></div>}
+        </section>}
+      </main>
+
+      <footer>
+        <a className="brand" href="#top"><span className="brand-mark"><Leaf size={17} /></span><span>jet<span>bloom</span></span></a>
+        <p>Where stories bloom. Movie and TV data provided by TMDB.</p>
+        <small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
+      </footer>
+
+      {message && <div className="toast" role="status" onClick={() => setMessage('')}>{message}<button aria-label="Dismiss message" onClick={() => setMessage('')}><X size={14} /></button></div>}
+
+      {authOpen && <div className="modal-backdrop" onClick={closeAuth}>
+        <div className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-heading" onClick={(event) => event.stopPropagation()}>
+          <button className="modal-close" onClick={closeAuth} aria-label="Close sign-in dialog"><X /></button>
+          <div className="brand modal-brand"><span className="brand-mark"><Leaf size={19} /></span><span>jet<span>bloom</span></span></div>
+          <h2 id="auth-heading">{authMode === 'login' ? 'Welcome back.' : 'Create your account.'}</h2>
+          <p>Keep all your favourite stories close.</p>
+          <form onSubmit={submitAuth}>
+            {authMode === 'register' && <input value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder="Your name" required minLength={2} maxLength={60} autoComplete="name" />}
+            <input type="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="Email address" required maxLength={254} autoComplete="email" />
+            <input type="password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="Password (at least 8 characters)" required minLength={8} maxLength={72} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} />
+            {authError && <div className="form-error" role="alert">{authError}</div>}
+            <button className="primary-button" type="submit" disabled={authSubmitting}>{authSubmitting ? 'Please wait...' : authMode === 'login' ? <><LogIn size={16} /> Sign in</> : <><UserPlus size={16} /> Create account</>}</button>
+          </form>
+          <div className="auth-toggle">{authMode === 'login' ? 'New to JetBloom?' : 'Already have an account?'} <button onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError(''); }}>{authMode === 'login' ? 'Create account' : 'Sign in'}</button></div>
+        </div>
+      </div>}
+
+      {selected && <div className="modal-backdrop" onClick={closeDetails}>
+        <div className="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-heading" onClick={(event) => event.stopPropagation()}>
+          <button className="modal-close" onClick={closeDetails} aria-label="Close title details"><X /></button>
+          <div className="detail-backdrop" style={{ backgroundImage: selected.backdrop_path ? `linear-gradient(90deg, #0b1110 5%, rgba(11,17,16,.8) 55%, rgba(11,17,16,.2)), url(${image(selected.backdrop_path, 'w1280')})` : undefined }} />
+          <div className="detail-content">
+            <div className="eyebrow">{mediaTypeOf(selected) === 'movie' ? 'FEATURE FILM' : 'TELEVISION SERIES'}</div>
+            <h2 id="detail-heading">{titleOf(selected)}</h2>
+            {selected.tagline && <p className="detail-tagline">{selected.tagline}</p>}
+            <div className="detail-meta-row">
+              {(selected.release_date || selected.first_air_date) && <span><CalendarDays size={14} /> {(selected.release_date || selected.first_air_date || '').slice(0, 4)}</span>}
+              {selected.vote_average ? <span><Star size={14} /> {selected.vote_average.toFixed(1)} / 10</span> : null}
+              {selected.runtime ? <span><Clock3 size={14} /> {selected.runtime} min</span> : null}
+              {selected.number_of_seasons ? <span><Tv size={14} /> {selected.number_of_seasons} seasons</span> : null}
+            </div>
+            {selected.genres?.length ? <div className="detail-genres">{selected.genres.map((item) => <span key={item.id}>{item.name}</span>)}</div> : null}
+            <p className="detail-overview">{selected.overview || 'Discover more about this title.'}</p>
+            {detailsLoading && <div className="detail-loading">Loading full title information and trailer...</div>}
+            {detailsError && <div className="form-error" role="alert">{detailsError}</div>}
+            <button className="primary-button" onClick={() => void addToWatchlist(selected)} disabled={savingKey === `${mediaTypeOf(selected)}-${selected.id}`}>
+              {isSaved(selected) ? <Check size={16} /> : <Plus size={16} />}
+              {isSaved(selected) ? 'In your watchlist' : 'Add to watchlist'}
+            </button>
+            {trailer && <div className="trailer-wrap"><h3><Play size={16} /> Official trailer</h3><iframe src={trailer} title={`${titleOf(selected)} trailer`} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div>}
+            {!trailer && trailerUnavailable && !detailsLoading && <div className="trailer-empty"><Play size={16} /> No YouTube trailer is available for this title right now.</div>}
+          </div>
+        </div>
+      </div>}
+    </div>
+  );
+}
