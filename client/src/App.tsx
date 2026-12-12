@@ -612,7 +612,7 @@ export default function App() {
               <div className="hero-proof">
                 <span><Play size={15} /> Official trailers</span>
                 <span><Bookmark size={15} /> Personal watchlist</span>
-                <span><Star size={15} /> Private ratings</span>
+                <span><Star size={15} /> Community ratings</span>
               </div>
             </div>
             {trending.length >= 9 && <div className="poster-wall" aria-hidden="true">
@@ -683,7 +683,7 @@ export default function App() {
           <section className="features-section">
             <div className="feature-card"><span className="feature-icon"><Play size={20} /></span><h3>Trailers in one tap</h3><p>Open any title and watch its official trailer without leaving the page.</p></div>
             <div className="feature-card"><span className="feature-icon"><ListChecks size={20} /></span><h3>Track what you watch</h3><p>Save titles, tick them off when you finish, and see what is still waiting.</p></div>
-            <div className="feature-card"><span className="feature-icon"><PenLine size={20} /></span><h3>Rate and keep notes</h3><p>Give stars and add private notes so you remember exactly what you thought.</p></div>
+            <div className="feature-card"><span className="feature-icon"><PenLine size={20} /></span><h3>Rate and share your thoughts</h3><p>Give stars and leave a comment, so others and future you know exactly what you thought.</p></div>
           </section>
 
           <section className="catalog-section" id="catalog">
