@@ -55,6 +55,9 @@ type WatchItem = {
   watched?: boolean;
 };
 type Review = { tmdbId: number; mediaType: MediaType; rating: number; body?: string | null };
+type CommunityReview = { id: string; name: string; rating: number; body?: string | null; updatedAt: string; mine: boolean };
+type Community = { average: number | null; count: number; reviews: CommunityReview[] };
+type Summary = Record<string, { average: number | null; count: number }>;
 type TrailerVideo = {
   key: string;
   site: string;
@@ -80,8 +83,8 @@ async function readJson<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-function MiniRating({ value }: { value: number }) {
-  return <span className="mini-stars" role="img" aria-label={`You rated this ${value} out of 5`}>
+function MiniRating({ value, label }: { value: number; label?: string }) {
+  return <span className="mini-stars" role="img" aria-label={label ?? `You rated this ${value} out of 5`}>
     {[1, 2, 3, 4, 5].map((n) => <Star key={n} size={11} fill={n <= value ? 'currentColor' : 'none'} />)}
   </span>;
 }
@@ -122,6 +125,9 @@ export default function App() {
   const [draftRating, setDraftRating] = useState(0);
   const [draftBody, setDraftBody] = useState('');
   const [reviewSaving, setReviewSaving] = useState(false);
+  const [community, setCommunity] = useState<Community | null>(null);
+  const [communityLoading, setCommunityLoading] = useState(false);
+  const [summary, setSummary] = useState<Summary>({});
   const detailsRequestId = useRef(0);
 
   const loadWatchlist = async () => {
@@ -129,13 +135,40 @@ export default function App() {
     try {
       const response = await fetch(`${API}/watchlist`, { credentials: 'include' });
       const data = await readJson<{ items: WatchItem[] }>(response);
-      setWatchlist(Array.isArray(data.items) ? data.items : []);
-      return Array.isArray(data.items) ? data.items : [];
+      const list = Array.isArray(data.items) ? data.items : [];
+      setWatchlist(list);
+      void loadSummary(list.map((entry) => ({ id: entry.tmdbId, type: entry.mediaType })));
+      return list;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not load your watchlist.');
       return [];
     } finally {
       setWatchlistLoading(false);
+    }
+  };
+
+  const loadSummary = async (list: { id: number; type: MediaType }[]) => {
+    const keys = list.slice(0, 40).map((entry) => `${entry.type}:${entry.id}`);
+    if (!keys.length) return;
+    try {
+      const response = await fetch(`${API}/reviews/summary?items=${encodeURIComponent(keys.join(','))}`);
+      const data = await readJson<{ summary: Summary }>(response);
+      setSummary((current) => ({ ...current, ...data.summary }));
+    } catch {
+      // Community scores are optional, so cards still render without them.
+    }
+  };
+
+  const loadCommunity = async (media: Media) => {
+    setCommunityLoading(true);
+    try {
+      const response = await fetch(`${API}/reviews/${mediaTypeOf(media)}/${media.id}`, { credentials: 'include' });
+      const data = await readJson<Community>(response);
+      setCommunity(data);
+    } catch {
+      setCommunity(null);
+    } finally {
+      setCommunityLoading(false);
     }
   };
 
@@ -194,7 +227,9 @@ export default function App() {
         const data = await readJson<{ results: Media[]; total_pages?: number }>(response);
         setTotalPages(Math.max(1, Math.min(500, data.total_pages || 1)));
         const results = Array.isArray(data.results) ? data.results : [];
-        setItems(results.filter((media) => media.media_type !== 'person' && (media.poster_path || media.backdrop_path)));
+        const visible = results.filter((media) => media.media_type !== 'person' && (media.poster_path || media.backdrop_path));
+        setItems(visible);
+        void loadSummary(visible.slice(0, 20).map((media) => ({ id: media.id, type: mediaTypeOf(media) })));
       } catch (error) {
         if (controller.signal.aborted) return;
         setItems([]);
@@ -363,7 +398,9 @@ export default function App() {
       });
       await readJson<{ review: Review }>(response);
       await loadReviews();
-      setMessage('Your rating has been saved.');
+      await loadCommunity(media);
+      void loadSummary([{ id: media.id, type: mediaTypeOf(media) }]);
+      setMessage('Your rating and comment have been saved.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not save your rating.');
     } finally {
@@ -377,6 +414,8 @@ export default function App() {
       const response = await fetch(`${API}/reviews/${mediaTypeOf(media)}/${media.id}`, { method: 'DELETE', credentials: 'include' });
       await readJson<{ removed: boolean }>(response);
       await loadReviews();
+      await loadCommunity(media);
+      void loadSummary([{ id: media.id, type: mediaTypeOf(media) }]);
       setMessage('Your rating has been removed.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not remove your rating.');
@@ -440,6 +479,8 @@ export default function App() {
     setDetailsError('');
     setTrailer('');
     setTrailerUnavailable(false);
+    setCommunity(null);
+    void loadCommunity(media);
     try {
       const response = await fetch(`${API}/tmdb/${mediaTypeOf(media)}/${media.id}`);
       const details = await readJson<TmdbDetails>(response);
@@ -617,6 +658,7 @@ export default function App() {
                         <p>{(media.release_date || media.first_air_date || '').slice(0, 4) || 'Release date TBA'} <span>·</span> {mediaTypeOf(media) === 'movie' ? 'Movie' : 'TV series'}</p>
                         <div className="rating-row">
                           {media.vote_average ? <span className="score" title="Audience score out of 5"><Star size={11} fill="currentColor" /> {(media.vote_average / 2).toFixed(1)}</span> : null}
+                          {summary[key]?.count ? <span className="community" title={`${summary[key].count} JetBloom rating${summary[key].count > 1 ? 's' : ''}`}>JetBloom {summary[key].average?.toFixed(1)} <small>({summary[key].count})</small></span> : null}
                           {mine ? <MiniRating value={mine.rating} /> : null}
                         </div>
                       </div>
@@ -658,7 +700,7 @@ export default function App() {
                     </button>
                     <div className="movie-info">
                       <div><h3>{item.title}</h3><p>{item.mediaType === 'movie' ? 'Movie' : 'TV series'}</p>
-                        <div className="rating-row">{mine ? <MiniRating value={mine.rating} /> : <button className="rate-link" onClick={() => void openDetails(media)}>Rate it</button>}</div></div>
+                        <div className="rating-row">{summary[`${item.mediaType}-${item.tmdbId}`]?.count ? <span className="community">JetBloom {summary[`${item.mediaType}-${item.tmdbId}`].average?.toFixed(1)} <small>({summary[`${item.mediaType}-${item.tmdbId}`].count})</small></span> : null}{mine ? <MiniRating value={mine.rating} /> : <button className="rate-link" onClick={() => void openDetails(media)}>Rate it</button>}</div></div>
                       <div className="card-actions">
                         <button className={item.watched ? 'save-button watched-on' : 'save-button'} onClick={() => void toggleWatched(item)} title={item.watched ? 'Mark as not watched' : 'Mark as watched'} aria-pressed={!!item.watched} aria-label={item.watched ? `Mark ${item.title} as not watched` : `Mark ${item.title} as watched`}><Check size={17} /></button>
                         <button className="save-button" onClick={() => void removeFromWatchlist(item)} title="Remove from watchlist" aria-label={`Remove ${item.title} from watchlist`}><X size={17} /></button>
@@ -717,16 +759,33 @@ export default function App() {
               {isSaved(selected) ? 'In your watchlist' : 'Add to watchlist'}
             </button>
             <div className="rating-box">
-              <h3><Star size={16} /> Your rating</h3>
+              <h3><Star size={16} /> Your rating &amp; comment</h3>
               <div className="star-row" role="radiogroup" aria-label="Your rating out of 5">
                 {[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" role="radio" aria-checked={draftRating === value} className={value <= draftRating ? 'star on' : 'star'} onClick={() => setDraftRating(value)} aria-label={`${value} star${value > 1 ? 's' : ''}`}><Star size={22} fill={value <= draftRating ? 'currentColor' : 'none'} /></button>)}
               </div>
-              <textarea className="review-note" value={draftBody} onChange={(event) => setDraftBody(event.target.value)} placeholder="Add a private note (optional)" maxLength={1000} rows={3} aria-label="Your private note" />
+              <textarea className="review-note" value={draftBody} onChange={(event) => setDraftBody(event.target.value)} placeholder="Write a comment for other viewers (optional)" maxLength={1000} rows={3} aria-label="Your public comment" />
               <div className="rating-actions">
                 <button className="primary-button" type="button" onClick={() => void saveReview(selected)} disabled={reviewSaving}>{reviewSaving ? 'Saving...' : reviewFor(selected) ? 'Update rating' : 'Save rating'}</button>
                 {reviewFor(selected) && <button className="text-button" type="button" onClick={() => void removeReview(selected)} disabled={reviewSaving}>Remove</button>}
               </div>
-              {!user && <p className="rating-hint">Sign in to save your rating.</p>}
+              <p className="rating-hint">{user ? 'You can change or remove your rating and comment at any time. Your first name and comment are visible to everyone.' : 'Sign in to rate and comment. Anyone can read ratings.'}</p>
+            </div>
+            <div className="community-box">
+              <div className="community-head">
+                <h3><Star size={16} /> Community ratings</h3>
+                {community && community.count > 0 && community.average != null && <span className="community-avg"><strong>{community.average.toFixed(1)}</strong> / 5 <small>from {community.count} rating{community.count > 1 ? 's' : ''}</small></span>}
+              </div>
+              {communityLoading && !community ? <p className="rating-hint">Loading ratings...</p>
+                : community && community.reviews.length ? <ul className="review-list">
+                  {community.reviews.map((entry) => <li key={entry.id} className="review-item">
+                    <div className="review-head">
+                      <strong>{entry.name}{entry.mine && <span className="you-tag">You</span>}</strong>
+                      <MiniRating value={entry.rating} label={`${entry.name} rated this ${entry.rating} out of 5`} />
+                      <time dateTime={entry.updatedAt}>{new Date(entry.updatedAt).toLocaleDateString()}</time>
+                    </div>
+                    {entry.body && <p>{entry.body}</p>}
+                  </li>)}
+                </ul> : <p className="rating-hint">No ratings yet. Be the first to rate this title.</p>}
             </div>
             {trailer && <div className="trailer-wrap"><h3><Play size={16} /> Official trailer</h3><iframe src={trailer} title={`${titleOf(selected)} trailer`} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div>}
             {!trailer && trailerUnavailable && !detailsLoading && <div className="trailer-empty"><Play size={16} /> No YouTube trailer is available for this title right now.</div>}

@@ -278,6 +278,70 @@ app.get('/api/reviews', auth, asyncHandler(async (req, res) => {
   return res.json({ reviews });
 }));
 
+const publicName = (name) => {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'Member';
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0];
+};
+
+const viewerIdFrom = (req) => {
+  try {
+    const token = req.cookies.jetbloom_session;
+    return token ? jwt.verify(token, JWT_SECRET).sub : null;
+  } catch {
+    return null;
+  }
+};
+
+const roundOne = (value) => (value == null ? null : Math.round(value * 10) / 10);
+
+app.get('/api/reviews/summary', asyncHandler(async (req, res) => {
+  const pairs = String(req.query.items || '').split(',').filter(Boolean).slice(0, 40).map((entry) => {
+    const [mediaType, rawId] = entry.split(':');
+    const tmdbId = Number(rawId);
+    return ['movie', 'tv'].includes(mediaType) && Number.isSafeInteger(tmdbId) && tmdbId > 0 ? { mediaType, tmdbId } : null;
+  }).filter(Boolean);
+  if (!pairs.length) return res.json({ summary: {} });
+
+  const rows = await prisma.review.groupBy({
+    by: ['mediaType', 'tmdbId'],
+    where: { OR: pairs },
+    _avg: { rating: true },
+    _count: { rating: true },
+  });
+  const summary = {};
+  for (const row of rows) summary[`${row.mediaType}-${row.tmdbId}`] = { average: roundOne(row._avg.rating), count: row._count.rating };
+  return res.json({ summary });
+}));
+
+app.get('/api/reviews/:mediaType/:tmdbId', asyncHandler(async (req, res) => {
+  const media = parseMediaParams(req);
+  if (!media) return res.status(400).json({ error: 'Invalid title.' });
+
+  const [aggregate, rows] = await Promise.all([
+    prisma.review.aggregate({ where: media, _avg: { rating: true }, _count: { rating: true } }),
+    prisma.review.findMany({
+      where: media,
+      orderBy: { updatedAt: 'desc' },
+      take: 30,
+      select: { id: true, rating: true, body: true, updatedAt: true, user: { select: { id: true, name: true } } },
+    }),
+  ]);
+  const viewerId = viewerIdFrom(req);
+  return res.json({
+    average: roundOne(aggregate._avg.rating),
+    count: aggregate._count.rating,
+    reviews: rows.map((row) => ({
+      id: row.id,
+      name: publicName(row.user.name),
+      rating: row.rating,
+      body: row.body,
+      updatedAt: row.updatedAt,
+      mine: viewerId === row.user.id,
+    })),
+  });
+}));
+
 app.put('/api/reviews/:mediaType/:tmdbId', auth, asyncHandler(async (req, res) => {
   const media = parseMediaParams(req);
   const parsed = reviewSchema.safeParse(req.body);
