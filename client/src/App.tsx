@@ -50,6 +50,7 @@ type WatchItem = {
   title: string;
   posterPath?: string | null;
   releaseDate?: string | null;
+  watched?: boolean;
 };
 type Review = { tmdbId: number; mediaType: MediaType; rating: number; body?: string | null };
 type TrailerVideo = {
@@ -105,6 +106,7 @@ export default function App() {
   const [trailer, setTrailer] = useState('');
   const [trailerUnavailable, setTrailerUnavailable] = useState(false);
   const [showWatchlist, setShowWatchlist] = useState(false);
+  const [watchFilter, setWatchFilter] = useState<'all' | 'todo' | 'watched'>('all');
   const [savingKey, setSavingKey] = useState('');
   const [reviews, setReviews] = useState<Review[]>([]);
   const [draftRating, setDraftRating] = useState(0);
@@ -295,6 +297,7 @@ export default function App() {
     } finally {
       setUser(null);
       setWatchlist([]);
+      setWatchFilter('all');
       setReviews([]);
       setShowWatchlist(false);
       setMessage('You have signed out.');
@@ -356,6 +359,8 @@ export default function App() {
     }
   };
 
+  const visibleWatchlist = watchlist.filter((entry) => watchFilter === 'all' || (watchFilter === 'watched' ? !!entry.watched : !entry.watched));
+
   const isSaved = (media: Media) =>
     watchlist.some((item) => item.tmdbId === media.id && item.mediaType === mediaTypeOf(media));
 
@@ -368,6 +373,24 @@ export default function App() {
       return;
     }
     await persistWatchlistItem(media);
+  };
+
+  const toggleWatched = async (item: WatchItem) => {
+    const next = !item.watched;
+    setWatchlist((current) => current.map((entry) => entry.tmdbId === item.tmdbId && entry.mediaType === item.mediaType ? { ...entry, watched: next } : entry));
+    try {
+      const response = await fetch(`${API}/watchlist/${item.mediaType}/${item.tmdbId}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ watched: next }),
+      });
+      await readJson<{ watched: boolean }>(response);
+      setMessage(next ? 'Marked as watched.' : 'Moved back to your to-watch list.');
+    } catch (error) {
+      await loadWatchlist();
+      setMessage(error instanceof Error ? error.message : 'Could not update this title.');
+    }
   };
 
   const removeFromWatchlist = async (item: WatchItem) => {
@@ -546,23 +569,30 @@ export default function App() {
           <div className="eyebrow muted">YOUR PERSONAL COLLECTION</div>
           <h1>My <em>watchlist.</em></h1>
           <p className="page-intro">All the stories you want to come back to, in one place.</p>
+          {user && watchlist.length > 0 && <div className="watch-tabs" role="tablist" aria-label="Filter your watchlist">
+            {([['all', 'All', watchlist.length], ['todo', 'To watch', watchlist.filter((entry) => !entry.watched).length], ['watched', 'Watched', watchlist.filter((entry) => entry.watched).length]] as const).map(([value, label, count]) => <button key={value} role="tab" aria-selected={watchFilter === value} className={watchFilter === value ? 'watch-tab active' : 'watch-tab'} onClick={() => setWatchFilter(value)}>{label} <span>{count}</span></button>)}
+          </div>}
           {!user ? <div className="empty-state"><Bookmark size={32} /><h3>Your watchlist starts here</h3><p>Sign in to save films and series you want to watch.</p><button className="primary-button" onClick={() => openAuth('register')}>Create your account</button></div>
             : watchlistLoading ? <div className="loading-grid">{Array.from({ length: 4 }).map((_, index) => <div className="skeleton" key={index} />)}</div>
-              : watchlist.length ? <div className="movie-grid">
-                {watchlist.map((item, index) => {
+              : watchlist.length ? (visibleWatchlist.length ? <div className="movie-grid">
+                {visibleWatchlist.map((item, index) => {
                   const media: Media = { id: item.tmdbId, media_type: item.mediaType, title: item.title, poster_path: item.posterPath || null, release_date: item.releaseDate || undefined };
                   return <article className="movie-card" key={`${item.mediaType}-${item.tmdbId}`} style={{ ['--i' as string]: index } as React.CSSProperties}>
                     <button className="poster-button" onClick={() => void openDetails(media)} aria-label={`View details for ${item.title}`}>
                       {item.posterPath ? <img src={image(item.posterPath)} alt={`${item.title} poster`} loading="lazy" /> : <span className="poster-placeholder"><Film size={30} /></span>}
+                      {item.watched && <span className="watched-badge"><Check size={12} /> Watched</span>}
                       <span className="poster-overlay"><Play size={30} fill="currentColor" /> View details</span>
                     </button>
                     <div className="movie-info">
                       <div><h3>{item.title}</h3><p>{item.mediaType === 'movie' ? 'Movie' : 'TV series'}{reviewFor(media) ? <> <span>·</span> <span className="mini-stars" aria-label={`You rated this ${reviewFor(media)?.rating} out of 5`}><Star size={11} fill="currentColor" /> {reviewFor(media)?.rating}/5</span></> : null}</p></div>
-                      <button className="save-button saved" onClick={() => void removeFromWatchlist(item)} title="Remove from watchlist" aria-label={`Remove ${item.title} from watchlist`}><X size={17} /></button>
+                      <div className="card-actions">
+                        <button className={item.watched ? 'save-button watched-on' : 'save-button'} onClick={() => void toggleWatched(item)} title={item.watched ? 'Mark as not watched' : 'Mark as watched'} aria-pressed={!!item.watched} aria-label={item.watched ? `Mark ${item.title} as not watched` : `Mark ${item.title} as watched`}><Check size={17} /></button>
+                        <button className="save-button" onClick={() => void removeFromWatchlist(item)} title="Remove from watchlist" aria-label={`Remove ${item.title} from watchlist`}><X size={17} /></button>
+                      </div>
                     </div>
                   </article>;
                 })}
-              </div> : <div className="empty-state"><Bookmark size={32} /><h3>Your watchlist is waiting</h3><p>Browse the collection and save titles you want to watch.</p><button className="primary-button" onClick={() => setShowWatchlist(false)}>Explore titles</button></div>}
+              </div> : <div className="empty-state"><Check size={30} /><h3>{watchFilter === 'watched' ? 'Nothing watched yet' : 'All caught up'}</h3><p>{watchFilter === 'watched' ? 'Tick the check button on a title once you have seen it.' : 'Every title on your list is marked as watched.'}</p></div>) : <div className="empty-state"><Bookmark size={32} /><h3>Your watchlist is waiting</h3><p>Browse the collection and save titles you want to watch.</p><button className="primary-button" onClick={() => setShowWatchlist(false)}>Explore titles</button></div>}
         </section>}
       </main>
 

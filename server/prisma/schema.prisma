@@ -26,6 +26,8 @@ model WatchlistItem {
   title       String
   posterPath  String?
   releaseDate String?
+  watched     Boolean  @default(false)
+  watchedAt   DateTime?
   createdAt   DateTime @default(now())
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([userId, tmdbId, mediaType])

@@ -225,6 +225,26 @@ app.post('/api/watchlist', auth, asyncHandler(async (req, res) => {
   }
 }));
 
+const parseMediaParams = (req) => {
+  const tmdbId = Number(req.params.tmdbId);
+  if (!['movie', 'tv'].includes(req.params.mediaType) || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) return null;
+  return { mediaType: req.params.mediaType, tmdbId };
+
+const watchedSchema = z.object({ watched: z.boolean() });
+
+app.patch('/api/watchlist/:mediaType/:tmdbId', auth, asyncHandler(async (req, res) => {
+  const media = parseMediaParams(req);
+  const parsed = watchedSchema.safeParse(req.body);
+  if (!media || !parsed.success) return res.status(400).json({ error: 'Invalid watched status.' });
+
+  const result = await prisma.watchlistItem.updateMany({
+    where: { userId: req.user.id, ...media },
+    data: { watched: parsed.data.watched, watchedAt: parsed.data.watched ? new Date() : null },
+  });
+  if (!result.count) return res.status(404).json({ error: 'This title is not in your watchlist.' });
+  return res.json({ watched: parsed.data.watched });
+}));
+
 app.delete('/api/watchlist/:mediaType/:tmdbId', auth, asyncHandler(async (req, res) => {
   const tmdbId = Number(req.params.tmdbId);
   if (!['movie', 'tv'].includes(req.params.mediaType) || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) {
@@ -242,10 +262,6 @@ const reviewSchema = z.object({
   body: z.string().trim().max(1000).nullable().optional(),
 });
 
-const parseMediaParams = (req) => {
-  const tmdbId = Number(req.params.tmdbId);
-  if (!['movie', 'tv'].includes(req.params.mediaType) || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) return null;
-  return { mediaType: req.params.mediaType, tmdbId };
 };
 
 app.get('/api/reviews', auth, asyncHandler(async (req, res) => {
