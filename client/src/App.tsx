@@ -616,7 +616,7 @@ export default function App() {
                         <h3>{titleOf(media)}</h3>
                         <p>{(media.release_date || media.first_air_date || '').slice(0, 4) || 'Release date TBA'} <span>·</span> {mediaTypeOf(media) === 'movie' ? 'Movie' : 'TV series'}</p>
                         <div className="rating-row">
-                          {media.vote_average ? <span className="score" title="TMDB audience score"><Star size={11} fill="currentColor" /> {media.vote_average.toFixed(1)}</span> : null}
+                          {media.vote_average ? <span className="score" title="Audience score out of 5"><Star size={11} fill="currentColor" /> {(media.vote_average / 2).toFixed(1)}</span> : null}
                           {mine ? <MiniRating value={mine.rating} /> : null}
                         </div>
                       </div>
@@ -704,7 +704,7 @@ export default function App() {
             {selected.tagline && <p className="detail-tagline">{selected.tagline}</p>}
             <div className="detail-meta-row">
               {(selected.release_date || selected.first_air_date) && <span><CalendarDays size={14} /> {(selected.release_date || selected.first_air_date || '').slice(0, 4)}</span>}
-              {selected.vote_average ? <span><Star size={14} /> {selected.vote_average.toFixed(1)} / 10</span> : null}
+              {selected.vote_average ? <span><Star size={14} /> {(selected.vote_average / 2).toFixed(1)} / 5</span> : null}
               {selected.runtime ? <span><Clock3 size={14} /> {selected.runtime} min</span> : null}
               {selected.number_of_seasons ? <span><Tv size={14} /> {selected.number_of_seasons} seasons</span> : null}
             </div>
