@@ -648,3 +648,13 @@ footer {
 .review-head time{margin-left:auto;color:#74877b;font-size:10px}
 .you-tag{margin-left:8px;background:#294432;color:#bfe9cc;border-radius:20px;padding:2px 8px;font-size:9px}
 .review-item p{margin:8px 0 0;color:#c4d1c8;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+
+/* Recommendations */
+.rec-section{padding:56px 8% 0;max-width:1500px;margin:auto}
+.section-sub{margin:6px 0 0;color:#8ea195;font-size:12px}
+.rec-row{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x proximity;padding:24px 4px 14px;scrollbar-width:none}
+.rec-row::-webkit-scrollbar{display:none}
+.rec-card{flex:0 0 172px;scroll-snap-align:start}
+.rec-prompt{padding:28px 30px;border:1px dashed #3a5a45;border-radius:14px;display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;background:#0f1913}
+.rec-prompt h3{margin:0 0 6px;font-size:16px}
+.rec-prompt p{margin:0;color:#98a99e;font-size:12px}

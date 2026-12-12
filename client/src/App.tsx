@@ -92,6 +92,9 @@ function MiniRating({ value, label }: { value: number; label?: string }) {
 export default function App() {
   const [type, setType] = useState<MediaType>('movie');
   const [items, setItems] = useState<Media[]>([]);
+  const [recs, setRecs] = useState<Media[]>([]);
+  const [recReason, setRecReason] = useState('');
+  const recRef = useRef<HTMLDivElement>(null);
   const [trending, setTrending] = useState<Media[]>([]);
   const trendingRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(1);
@@ -169,6 +172,18 @@ export default function App() {
       setCommunity(null);
     } finally {
       setCommunityLoading(false);
+    }
+  };
+
+  const loadRecommendations = async () => {
+    try {
+      const response = await fetch(`${API}/recommendations`, { credentials: 'include' });
+      const data = await readJson<{ results: Media[]; reason?: string }>(response);
+      setRecs(Array.isArray(data.results) ? data.results : []);
+      setRecReason(data.reason || '');
+    } catch {
+      setRecs([]);
+      setRecReason('');
     }
   };
 
@@ -284,6 +299,7 @@ export default function App() {
           setUser(data.user);
           await loadWatchlist();
           await loadReviews();
+          void loadRecommendations();
         }
       } catch {
         // An unauthenticated visitor is expected to receive a 401 here.
@@ -330,6 +346,7 @@ export default function App() {
       setPendingSave(null);
       await loadWatchlist();
       await loadReviews();
+      void loadRecommendations();
       if (itemToSave) await persistWatchlistItem(itemToSave);
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Please try again.');
@@ -360,6 +377,8 @@ export default function App() {
       setWatchlist([]);
       setWatchFilter('all');
       setReviews([]);
+      setRecs([]);
+      setRecReason('');
       setShowWatchlist(false);
       setMessage('You have signed out.');
     }
@@ -399,6 +418,7 @@ export default function App() {
       await readJson<{ review: Review }>(response);
       await loadReviews();
       await loadCommunity(media);
+      void loadRecommendations();
       void loadSummary([{ id: media.id, type: mediaTypeOf(media) }]);
       setMessage('Your rating and comment have been saved.');
     } catch (error) {
@@ -415,6 +435,7 @@ export default function App() {
       await readJson<{ removed: boolean }>(response);
       await loadReviews();
       await loadCommunity(media);
+      void loadRecommendations();
       void loadSummary([{ id: media.id, type: mediaTypeOf(media) }]);
       setMessage('Your rating has been removed.');
     } catch (error) {
@@ -520,6 +541,9 @@ export default function App() {
     setActiveSearch(search.trim());
   };
 
+  const scrollRecs = (direction: number) =>
+    recRef.current?.scrollBy({ left: direction * 620, behavior: 'smooth' });
+
   const scrollTrending = (direction: number) =>
     trendingRef.current?.scrollBy({ left: direction * 620, behavior: 'smooth' });
 
@@ -618,6 +642,43 @@ export default function App() {
               </button>)}
             </div>
           </section>}
+
+          {user && (recs.length > 0 ? <section className="rec-section" id="for-you">
+            <div className="section-heading">
+              <div><div className="eyebrow muted"><Sparkles size={13} /> MADE FOR YOU</div><h2>Recommended for you</h2><p className="section-sub">Based on the titles you rated 4 or 5 stars.</p></div>
+              <div className="scroll-buttons">
+                <button onClick={() => scrollRecs(-1)} aria-label="Scroll recommendations left"><ChevronLeft size={18} /></button>
+                <button onClick={() => scrollRecs(1)} aria-label="Scroll recommendations right"><ChevronRight size={18} /></button>
+              </div>
+            </div>
+            <div className="rec-row" ref={recRef}>
+              {recs.map((media, index) => {
+                const key = `${mediaTypeOf(media)}-${media.id}`;
+                const saved = isSaved(media);
+                return <article className="movie-card rec-card" key={key} style={{ ['--i' as string]: index } as React.CSSProperties}>
+                  <button className="poster-button" onClick={() => void openDetails(media)} aria-label={`View details for ${titleOf(media)}`}>
+                    {media.poster_path ? <img src={image(media.poster_path)} alt={`${titleOf(media)} poster`} loading="lazy" /> : <span className="poster-placeholder"><Film size={30} /></span>}
+                    <span className="poster-overlay"><Play size={30} fill="currentColor" /> View details</span>
+                  </button>
+                  <div className="movie-info">
+                    <div>
+                      <h3>{titleOf(media)}</h3>
+                      <p>{(media.release_date || media.first_air_date || '').slice(0, 4) || 'TBA'} <span>·</span> {mediaTypeOf(media) === 'movie' ? 'Movie' : 'TV series'}</p>
+                      {media.vote_average ? <div className="rating-row"><span className="score" title="Audience score out of 5"><Star size={11} fill="currentColor" /> {(media.vote_average / 2).toFixed(1)}</span></div> : null}
+                    </div>
+                    <button className={saved ? 'save-button saved' : 'save-button'} onClick={() => void addToWatchlist(media)} title={saved ? 'Already saved' : 'Add to watchlist'} aria-label={saved ? `${titleOf(media)} is saved` : `Add ${titleOf(media)} to watchlist`} disabled={savingKey === key}>
+                      {saved ? <Check size={17} /> : <Plus size={17} />}
+                    </button>
+                  </div>
+                </article>;
+              })}
+            </div>
+          </section> : recReason === 'no-ratings' ? <section className="rec-section">
+            <div className="rec-prompt">
+              <div><h3>Get picks made for you</h3><p>Rate a few titles 4 or 5 stars and JetBloom will suggest what to watch next.</p></div>
+              <button className="primary-button" onClick={() => document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Browse titles <ChevronRight size={16} /></button>
+            </div>
+          </section> : null)}
 
           <section className="features-section">
             <div className="feature-card"><span className="feature-icon"><Play size={20} /></span><h3>Trailers in one tap</h3><p>Open any title and watch its official trailer without leaving the page.</p></div>

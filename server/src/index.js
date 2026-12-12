@@ -295,6 +295,47 @@ const viewerIdFrom = (req) => {
 
 const roundOne = (value) => (value == null ? null : Math.round(value * 10) / 10);
 
+const recommendationCache = new Map();
+const recommendationsFor = async (mediaType, tmdbId) => {
+  const key = `${mediaType}:${tmdbId}`;
+  const hit = recommendationCache.get(key);
+  if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.items;
+  const data = await tmdb(`/${mediaType}/${tmdbId}/recommendations?language=en-US&page=1`);
+  const items = Array.isArray(data.results) ? data.results : [];
+  recommendationCache.set(key, { at: Date.now(), items });
+  if (recommendationCache.size > 500) recommendationCache.delete(recommendationCache.keys().next().value);
+  return items;
+};
+
+app.get('/api/recommendations', auth, asyncHandler(async (req, res) => {
+  const [liked, reviewed, saved] = await Promise.all([
+    prisma.review.findMany({ where: { userId: req.user.id, rating: { gte: 4 } }, orderBy: { updatedAt: 'desc' }, take: 5, select: { tmdbId: true, mediaType: true } }),
+    prisma.review.findMany({ where: { userId: req.user.id }, select: { tmdbId: true, mediaType: true } }),
+    prisma.watchlistItem.findMany({ where: { userId: req.user.id }, select: { tmdbId: true, mediaType: true } }),
+  ]);
+  if (!liked.length) return res.json({ results: [], reason: 'no-ratings' });
+
+  const exclude = new Set([...reviewed, ...saved].map((entry) => `${entry.mediaType}-${entry.tmdbId}`));
+  const settled = await Promise.allSettled(liked.map(async (seed) => ({ seed, items: await recommendationsFor(seed.mediaType, seed.tmdbId) })));
+  if (settled.every((entry) => entry.status === 'rejected')) throw settled[0].reason;
+
+  const scores = new Map();
+  for (const entry of settled) {
+    if (entry.status !== 'fulfilled') continue;
+    const { seed, items } = entry.value;
+    items.forEach((item, rank) => {
+      if (!item.poster_path) return;
+      const key = `${seed.mediaType}-${item.id}`;
+      if (exclude.has(key)) return;
+      const current = scores.get(key) || { item: { ...item, media_type: seed.mediaType }, score: 0 };
+      current.score += 3 + (item.vote_average || 0) / 2 - rank * 0.05;
+      scores.set(key, current);
+    });
+  }
+  const results = [...scores.values()].sort((a, b) => b.score - a.score).slice(0, 20).map((entry) => entry.item);
+  return res.json({ results, reason: results.length ? 'ok' : 'no-matches' });
+}));
+
 app.get('/api/reviews/summary', asyncHandler(async (req, res) => {
   const pairs = String(req.query.items || '').split(',').filter(Boolean).slice(0, 40).map((entry) => {
     const [mediaType, rawId] = entry.split(':');
