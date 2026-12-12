@@ -179,6 +179,13 @@ app.get('/api/tmdb/search', asyncHandler(async (req, res) => {
   return res.json(data);
 }));
 
+app.get('/api/tmdb/trending/:type', asyncHandler(async (req, res) => {
+  const { type } = req.params;
+  if (!['all', 'movie', 'tv'].includes(type)) return res.status(400).json({ error: 'Unsupported media type.' });
+  const data = await tmdb(`/trending/${type}/week?language=en-US`);
+  return res.json(data);
+}));
+
 app.get('/api/tmdb/:type/:id', asyncHandler(async (req, res) => {
   const { type, id } = req.params;
   if (!['movie', 'tv'].includes(type) || !/^\d+$/.test(id)) {
@@ -229,6 +236,7 @@ const parseMediaParams = (req) => {
   const tmdbId = Number(req.params.tmdbId);
   if (!['movie', 'tv'].includes(req.params.mediaType) || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) return null;
   return { mediaType: req.params.mediaType, tmdbId };
+};
 
 const watchedSchema = z.object({ watched: z.boolean() });
 
@@ -261,8 +269,6 @@ const reviewSchema = z.object({
   rating: z.number().int().min(1).max(5),
   body: z.string().trim().max(1000).nullable().optional(),
 });
-
-};
 
 app.get('/api/reviews', auth, asyncHandler(async (req, res) => {
   const reviews = await prisma.review.findMany({

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Search,
-  Clapperboard,
   Bookmark,
   Sparkles,
   Play,
@@ -19,6 +18,9 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Flame,
+  ListChecks,
+  PenLine,
 } from 'lucide-react';
 
 type MediaType = 'movie' | 'tv';
@@ -78,9 +80,17 @@ async function readJson<T>(response: Response): Promise<T> {
   return data as T;
 }
 
+function MiniRating({ value }: { value: number }) {
+  return <span className="mini-stars" role="img" aria-label={`You rated this ${value} out of 5`}>
+    {[1, 2, 3, 4, 5].map((n) => <Star key={n} size={11} fill={n <= value ? 'currentColor' : 'none'} />)}
+  </span>;
+}
+
 export default function App() {
   const [type, setType] = useState<MediaType>('movie');
   const [items, setItems] = useState<Media[]>([]);
+  const [trending, setTrending] = useState<Media[]>([]);
+  const trendingRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [genres, setGenres] = useState<Genre[]>([]);
@@ -196,6 +206,22 @@ export default function App() {
     void loadTitles();
     return () => controller.abort();
   }, [type, genre, activeSearch, page]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadTrending = async () => {
+      try {
+        const response = await fetch(`${API}/tmdb/trending/all`, { signal: controller.signal });
+        const data = await readJson<{ results: Media[] }>(response);
+        const results = Array.isArray(data.results) ? data.results : [];
+        setTrending(results.filter((media) => media.media_type !== 'person' && media.poster_path));
+      } catch {
+        // The trending shelf is optional, so the page still works without it.
+      }
+    };
+    void loadTrending();
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -453,6 +479,9 @@ export default function App() {
     setActiveSearch(search.trim());
   };
 
+  const scrollTrending = (direction: number) =>
+    trendingRef.current?.scrollBy({ left: direction * 620, behavior: 'smooth' });
+
   const goToPage = (next: number) => {
     setPage(Math.max(1, Math.min(totalPages, next)));
     document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -501,24 +530,58 @@ export default function App() {
             <div className="hero-content">
               <div className="eyebrow"><Sparkles size={14} /> YOUR NEXT STORY STARTS HERE</div>
               <h1>Find your next<br /><em>favourite story.</em></h1>
-              <p>Explore films and series worth your time. Discover trailers, find hidden gems and keep everything you want to watch in one place.</p>
+              <p>Watch trailers, rate what you have seen, and keep a watchlist that is truly yours. Everything you need to pick tonight&apos;s film, in one calm place.</p>
               <form className="search-bar" onSubmit={submitSearch}>
                 <Search size={19} />
                 <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search movies, TV shows..." aria-label="Search movies and TV shows" />
                 <button type="submit">Search</button>
               </form>
+              {genres.length > 0 && <div className="quick-genres">
+                <span>Popular:</span>
+                {genres.slice(0, 6).map((item) => <button key={item.id} onClick={() => { selectGenre(String(item.id)); document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{item.name}</button>)}
+              </div>}
+              <div className="hero-cta">
+                {!user && <button className="primary-button big" onClick={() => openAuth('register')}>Create free account <ChevronRight size={16} /></button>}
+                {trending.length > 0 && <a className="ghost-link" href="#trending"><Flame size={15} /> See what&apos;s trending</a>}
+              </div>
               <div className="hero-proof">
-                <span><Clapperboard size={15} /> Movies &amp; series</span>
-                <span><Bookmark size={15} /> Your personal watchlist</span>
+                <span><Play size={15} /> Official trailers</span>
+                <span><Bookmark size={15} /> Personal watchlist</span>
+                <span><Star size={15} /> Private ratings</span>
               </div>
             </div>
-            <div className="hero-art" aria-hidden="true">
-              <div className="orbit orbit-one" />
-              <div className="orbit orbit-two" />
-              <div className="hero-poster poster-back" />
-              <div className="hero-poster poster-front"><span>STORIES<br />TO DISCOVER</span><Play size={28} fill="currentColor" /></div>
-              <div className="floating-note"><Sparkles size={15} /> A world of stories</div>
+            {trending.length >= 9 && <div className="poster-wall" aria-hidden="true">
+              {[0, 1, 2].map((column) => {
+                const posters = trending.slice(0, 18).filter((_, index) => index % 3 === column);
+                return <div className={`wall-col col-${column}`} key={column}>
+                  <div className="wall-track">
+                    {[...posters, ...posters].map((media, index) => <img key={`${media.id}-${index}`} src={image(media.poster_path, 'w342')} alt="" loading="lazy" />)}
+                  </div>
+                </div>;
+              })}
+            </div>}
+          </section>
+
+          {trending.length > 0 && <section className="trending-section" id="trending">
+            <div className="section-heading">
+              <div><div className="eyebrow muted"><Flame size={13} /> TRENDING THIS WEEK</div><h2>Top 10 right now</h2></div>
+              <div className="scroll-buttons">
+                <button onClick={() => scrollTrending(-1)} aria-label="Scroll trending left"><ChevronLeft size={18} /></button>
+                <button onClick={() => scrollTrending(1)} aria-label="Scroll trending right"><ChevronRight size={18} /></button>
+              </div>
             </div>
+            <div className="top-row" ref={trendingRef}>
+              {trending.slice(0, 10).map((media, index) => <button className="top-card" key={`${mediaTypeOf(media)}-${media.id}`} onClick={() => void openDetails(media)} aria-label={`Number ${index + 1}: ${titleOf(media)}`}>
+                <span className="rank" aria-hidden="true">{index + 1}</span>
+                <img src={image(media.poster_path, 'w342')} alt={`${titleOf(media)} poster`} loading="lazy" />
+              </button>)}
+            </div>
+          </section>}
+
+          <section className="features-section">
+            <div className="feature-card"><span className="feature-icon"><Play size={20} /></span><h3>Trailers in one tap</h3><p>Open any title and watch its official trailer without leaving the page.</p></div>
+            <div className="feature-card"><span className="feature-icon"><ListChecks size={20} /></span><h3>Track what you watch</h3><p>Save titles, tick them off when you finish, and see what is still waiting.</p></div>
+            <div className="feature-card"><span className="feature-icon"><PenLine size={20} /></span><h3>Rate and keep notes</h3><p>Give stars and add private notes so you remember exactly what you thought.</p></div>
           </section>
 
           <section className="catalog-section" id="catalog">
@@ -542,6 +605,7 @@ export default function App() {
                 {items.slice(0, 20).map((media, index) => {
                   const saved = isSaved(media);
                   const key = `${mediaTypeOf(media)}-${media.id}`;
+                  const mine = reviewFor(media);
                   return <article className="movie-card" key={key} style={{ ['--i' as string]: index } as React.CSSProperties}>
                     <button className="poster-button" onClick={() => void openDetails(media)} aria-label={`View details for ${titleOf(media)}`}>
                       {media.poster_path ? <img src={image(media.poster_path)} alt={`${titleOf(media)} poster`} loading="lazy" /> : <span className="poster-placeholder"><Film size={30} /></span>}
@@ -551,6 +615,10 @@ export default function App() {
                       <div>
                         <h3>{titleOf(media)}</h3>
                         <p>{(media.release_date || media.first_air_date || '').slice(0, 4) || 'Release date TBA'} <span>·</span> {mediaTypeOf(media) === 'movie' ? 'Movie' : 'TV series'}</p>
+                        <div className="rating-row">
+                          {media.vote_average ? <span className="score" title="TMDB audience score"><Star size={11} fill="currentColor" /> {media.vote_average.toFixed(1)}</span> : null}
+                          {mine ? <MiniRating value={mine.rating} /> : null}
+                        </div>
                       </div>
                       <button className={saved ? 'save-button saved' : 'save-button'} onClick={() => void addToWatchlist(media)} title={saved ? 'Already saved' : 'Add to watchlist'} aria-label={saved ? `${titleOf(media)} is saved` : `Add ${titleOf(media)} to watchlist`} disabled={savingKey === key}>
                         {saved ? <Check size={17} /> : <Plus size={17} />}
@@ -565,6 +633,10 @@ export default function App() {
               <button className="pager-button next" onClick={() => goToPage(page + 1)} disabled={page >= totalPages}>Next page <ChevronRight size={16} /></button>
             </nav>}
           </section>
+          {!user && <section className="cta-band">
+            <div><h2>Ready to build your watchlist?</h2><p>Create a free account in seconds and keep every story you care about in one place.</p></div>
+            <button className="primary-button big" onClick={() => openAuth('register')}>Create free account <ChevronRight size={16} /></button>
+          </section>}
         </> : <section className="watchlist-page">
           <div className="eyebrow muted">YOUR PERSONAL COLLECTION</div>
           <h1>My <em>watchlist.</em></h1>
@@ -577,6 +649,7 @@ export default function App() {
               : watchlist.length ? (visibleWatchlist.length ? <div className="movie-grid">
                 {visibleWatchlist.map((item, index) => {
                   const media: Media = { id: item.tmdbId, media_type: item.mediaType, title: item.title, poster_path: item.posterPath || null, release_date: item.releaseDate || undefined };
+                  const mine = reviewFor(media);
                   return <article className="movie-card" key={`${item.mediaType}-${item.tmdbId}`} style={{ ['--i' as string]: index } as React.CSSProperties}>
                     <button className="poster-button" onClick={() => void openDetails(media)} aria-label={`View details for ${item.title}`}>
                       {item.posterPath ? <img src={image(item.posterPath)} alt={`${item.title} poster`} loading="lazy" /> : <span className="poster-placeholder"><Film size={30} /></span>}
@@ -584,7 +657,8 @@ export default function App() {
                       <span className="poster-overlay"><Play size={30} fill="currentColor" /> View details</span>
                     </button>
                     <div className="movie-info">
-                      <div><h3>{item.title}</h3><p>{item.mediaType === 'movie' ? 'Movie' : 'TV series'}{reviewFor(media) ? <> <span>·</span> <span className="mini-stars" aria-label={`You rated this ${reviewFor(media)?.rating} out of 5`}><Star size={11} fill="currentColor" /> {reviewFor(media)?.rating}/5</span></> : null}</p></div>
+                      <div><h3>{item.title}</h3><p>{item.mediaType === 'movie' ? 'Movie' : 'TV series'}</p>
+                        <div className="rating-row">{mine ? <MiniRating value={mine.rating} /> : <button className="rate-link" onClick={() => void openDetails(media)}>Rate it</button>}</div></div>
                       <div className="card-actions">
                         <button className={item.watched ? 'save-button watched-on' : 'save-button'} onClick={() => void toggleWatched(item)} title={item.watched ? 'Mark as not watched' : 'Mark as watched'} aria-pressed={!!item.watched} aria-label={item.watched ? `Mark ${item.title} as not watched` : `Mark ${item.title} as watched`}><Check size={17} /></button>
                         <button className="save-button" onClick={() => void removeFromWatchlist(item)} title="Remove from watchlist" aria-label={`Remove ${item.title} from watchlist`}><X size={17} /></button>
