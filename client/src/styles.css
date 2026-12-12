@@ -520,3 +520,58 @@ footer {
     grid-area: nav;
   }
 }
+
+.rating-box{margin-top:26px;padding:18px;border:1px solid #2f4637;border-radius:12px;background:#0f1913;max-width:620px}
+.rating-box h3{display:flex;align-items:center;gap:8px;font-size:14px;margin:0 0 12px}
+.star-row{display:flex;gap:6px;margin-bottom:12px}
+.star{border:0;background:none;color:#4d5f53;padding:2px;display:grid;place-items:center}
+.star.on,.star:hover{color:#f0c76a}
+.review-note{width:100%;padding:12px 14px;border-radius:8px;border:1px solid #34473a;background:#0d1510;color:#eaf2ec;font:inherit;font-size:12px;resize:vertical;outline:none}
+.review-note:focus{border-color:#7fc796}
+.rating-actions{display:flex;align-items:center;gap:16px;margin-top:12px}
+.text-button{border:0;background:none;color:#ff9f9f;font-size:12px;text-decoration:underline}
+.rating-hint{font-size:11px;color:#93a197;margin:10px 0 0}
+.mini-stars{display:inline-flex;align-items:center;gap:3px;color:#f0c76a !important}
+.star:focus-visible,.text-button:focus-visible{outline:2px solid #9de0b3;outline-offset:3px}
+
+/* Pager */
+.pager{display:flex;align-items:center;justify-content:center;gap:18px;margin-top:46px;flex-wrap:wrap}
+.pager-button{display:inline-flex;align-items:center;gap:8px;border:1px solid #3a5141;background:#17251c;color:#d5eadb;padding:12px 20px;border-radius:30px;font-size:12px;font-weight:700;transition:transform .2s,background .2s,border-color .2s,box-shadow .2s}
+.pager-button:hover:not(:disabled){background:#294432;border-color:#6ea883;transform:translateY(-2px);box-shadow:0 10px 24px #0007}
+.pager-button.next{background:#8bd2a7;color:#102016;border-color:#8bd2a7}
+.pager-button.next:hover:not(:disabled){background:#a2e0ba}
+.pager-button.next svg{transition:transform .2s}.pager-button.next:hover:not(:disabled) svg{transform:translateX(4px)}
+.pager-button:disabled{opacity:.35;cursor:not-allowed}
+.pager-count{font-size:12px;color:#9db0a3;min-width:110px;text-align:center}
+.pager-button:focus-visible{outline:2px solid #9de0b3;outline-offset:3px}
+
+/* Animations */
+@keyframes cardIn{from{opacity:0;transform:translateY(26px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes modalIn{from{opacity:0;transform:translateY(24px) scale(.95)}to{opacity:1;transform:none}}
+@keyframes floatA{0%,100%{transform:translate(45px,10px) rotate(9deg)}50%{transform:translate(45px,-8px) rotate(11deg)}}
+@keyframes floatB{0%,100%{transform:translate(-55px,-5px) rotate(-13deg)}50%{transform:translate(-55px,8px) rotate(-15deg)}}
+@keyframes spinSlow{to{transform:rotate(335deg)}}
+@keyframes noteBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+@keyframes starPop{0%{transform:scale(1)}45%{transform:scale(1.45) rotate(-8deg)}100%{transform:scale(1)}}
+@keyframes toastIn{from{opacity:0;transform:translateX(-50%) translateY(18px)}to{opacity:1;transform:translateX(-50%)}}
+@keyframes shine{from{background-position:-200% 0}to{background-position:200% 0}}
+.movie-card{animation:cardIn .6s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*45ms)}
+.poster-button{transition:transform .3s cubic-bezier(.2,.8,.2,1),box-shadow .3s}
+.movie-card:hover .poster-button{transform:translateY(-8px);box-shadow:0 22px 40px #000a,0 0 0 1px #4d7a5c}
+.save-button{transition:transform .2s,background .2s}.save-button:hover:not(:disabled){transform:scale(1.12) rotate(6deg)}
+.hero-content>*{animation:fadeUp .8s cubic-bezier(.2,.8,.2,1) both}
+.hero-content>*:nth-child(2){animation-delay:.08s}.hero-content>*:nth-child(3){animation-delay:.16s}.hero-content>*:nth-child(4){animation-delay:.24s}.hero-content>*:nth-child(5){animation-delay:.32s}
+.hero h1 em{background:linear-gradient(90deg,#92d5a8,#d8f5c8,#92d5a8);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 6s linear infinite}
+.poster-front{animation:floatA 6s ease-in-out infinite}.poster-back{animation:floatB 7s ease-in-out infinite}
+.orbit-one{animation:spinSlow 40s linear infinite}.orbit-two{animation:spinSlow 55s linear infinite reverse}
+.floating-note{animation:noteBob 4s ease-in-out infinite}
+.modal-backdrop{animation:fadeIn .25s ease both}.auth-modal,.detail-modal{animation:modalIn .4s cubic-bezier(.2,.8,.2,1) both}
+.star{transition:transform .15s,color .15s}.star:hover{transform:scale(1.2)}.star.on svg{animation:starPop .35s ease}
+.genre{transition:transform .2s,background .2s,border-color .2s}.genre:hover{transform:translateY(-2px);border-color:#54795e}
+.type-switch button,.topbar nav button,.primary-button,.sign-in,.sign-up{transition:transform .15s,background .2s,color .2s,border-color .2s}
+.primary-button:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 10px 22px #0006}.primary-button:active:not(:disabled){transform:scale(.97)}
+.toast{animation:toastIn .35s cubic-bezier(.2,.8,.2,1) both}
+.watchlist-page>*{animation:fadeUp .6s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}

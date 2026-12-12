@@ -173,7 +173,7 @@ app.get('/api/tmdb/search', asyncHandler(async (req, res) => {
     query,
     include_adult: 'false',
     language: 'en-US',
-    page: '1',
+    page: String(Math.max(1, Math.min(500, Math.floor(Number(req.query.page) || 1)))),
   });
   const data = await tmdb(`/search/multi?${params.toString()}`);
   return res.json(data);
@@ -234,6 +234,47 @@ app.delete('/api/watchlist/:mediaType/:tmdbId', auth, asyncHandler(async (req, r
   const result = await prisma.watchlistItem.deleteMany({
     where: { userId: req.user.id, tmdbId, mediaType: req.params.mediaType },
   });
+  return res.json({ removed: result.count > 0 });
+}));
+
+const reviewSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  body: z.string().trim().max(1000).nullable().optional(),
+});
+
+const parseMediaParams = (req) => {
+  const tmdbId = Number(req.params.tmdbId);
+  if (!['movie', 'tv'].includes(req.params.mediaType) || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) return null;
+  return { mediaType: req.params.mediaType, tmdbId };
+};
+
+app.get('/api/reviews', auth, asyncHandler(async (req, res) => {
+  const reviews = await prisma.review.findMany({
+    where: { userId: req.user.id },
+    select: { tmdbId: true, mediaType: true, rating: true, body: true },
+  });
+  return res.json({ reviews });
+}));
+
+app.put('/api/reviews/:mediaType/:tmdbId', auth, asyncHandler(async (req, res) => {
+  const media = parseMediaParams(req);
+  const parsed = reviewSchema.safeParse(req.body);
+  if (!media || !parsed.success) return res.status(400).json({ error: 'Please choose a rating from 1 to 5 (notes up to 1000 characters).' });
+
+  const data = { rating: parsed.data.rating, body: parsed.data.body || null };
+  const review = await prisma.review.upsert({
+    where: { userId_tmdbId_mediaType: { userId: req.user.id, ...media } },
+    update: data,
+    create: { userId: req.user.id, ...media, ...data },
+    select: { tmdbId: true, mediaType: true, rating: true, body: true },
+  });
+  return res.json({ review });
+}));
+
+app.delete('/api/reviews/:mediaType/:tmdbId', auth, asyncHandler(async (req, res) => {
+  const media = parseMediaParams(req);
+  if (!media) return res.status(400).json({ error: 'Invalid title.' });
+  const result = await prisma.review.deleteMany({ where: { userId: req.user.id, ...media } });
   return res.json({ removed: result.count > 0 });
 }));
 

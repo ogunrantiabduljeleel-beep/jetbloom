@@ -17,6 +17,8 @@ import {
   Star,
   Clock3,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 type MediaType = 'movie' | 'tv';
@@ -49,6 +51,7 @@ type WatchItem = {
   posterPath?: string | null;
   releaseDate?: string | null;
 };
+type Review = { tmdbId: number; mediaType: MediaType; rating: number; body?: string | null };
 type TrailerVideo = {
   key: string;
   site: string;
@@ -77,6 +80,8 @@ async function readJson<T>(response: Response): Promise<T> {
 export default function App() {
   const [type, setType] = useState<MediaType>('movie');
   const [items, setItems] = useState<Media[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [genres, setGenres] = useState<Genre[]>([]);
   const [genre, setGenre] = useState('');
   const [search, setSearch] = useState('');
@@ -101,6 +106,10 @@ export default function App() {
   const [trailerUnavailable, setTrailerUnavailable] = useState(false);
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [savingKey, setSavingKey] = useState('');
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [draftRating, setDraftRating] = useState(0);
+  const [draftBody, setDraftBody] = useState('');
+  const [reviewSaving, setReviewSaving] = useState(false);
   const detailsRequestId = useRef(0);
 
   const loadWatchlist = async () => {
@@ -115,6 +124,16 @@ export default function App() {
       return [];
     } finally {
       setWatchlistLoading(false);
+    }
+  };
+
+  const loadReviews = async () => {
+    try {
+      const response = await fetch(`${API}/reviews`, { credentials: 'include' });
+      const data = await readJson<{ reviews: Review[] }>(response);
+      setReviews(Array.isArray(data.reviews) ? data.reviews : []);
+    } catch {
+      setReviews([]);
     }
   };
 
@@ -157,10 +176,11 @@ export default function App() {
       setLoading(true);
       try {
         const url = activeSearch
-          ? `${API}/tmdb/search?query=${encodeURIComponent(activeSearch)}`
-          : `${API}/tmdb/discover/${type}${genre ? `?with_genres=${encodeURIComponent(genre)}` : ''}`;
+          ? `${API}/tmdb/search?query=${encodeURIComponent(activeSearch)}&page=${page}`
+          : `${API}/tmdb/discover/${type}?page=${page}${genre ? `&with_genres=${encodeURIComponent(genre)}` : ''}`;
         const response = await fetch(url, { signal: controller.signal });
-        const data = await readJson<{ results: Media[] }>(response);
+        const data = await readJson<{ results: Media[]; total_pages?: number }>(response);
+        setTotalPages(Math.max(1, Math.min(500, data.total_pages || 1)));
         const results = Array.isArray(data.results) ? data.results : [];
         setItems(results.filter((media) => media.media_type !== 'person' && (media.poster_path || media.backdrop_path)));
       } catch (error) {
@@ -173,7 +193,7 @@ export default function App() {
     };
     void loadTitles();
     return () => controller.abort();
-  }, [type, genre, activeSearch]);
+  }, [type, genre, activeSearch, page]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -200,6 +220,7 @@ export default function App() {
         if (!cancelled && data.user) {
           setUser(data.user);
           await loadWatchlist();
+          await loadReviews();
         }
       } catch {
         // An unauthenticated visitor is expected to receive a 401 here.
@@ -245,6 +266,7 @@ export default function App() {
       setAuthPassword('');
       setPendingSave(null);
       await loadWatchlist();
+      await loadReviews();
       if (itemToSave) await persistWatchlistItem(itemToSave);
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Please try again.');
@@ -273,8 +295,64 @@ export default function App() {
     } finally {
       setUser(null);
       setWatchlist([]);
+      setReviews([]);
       setShowWatchlist(false);
       setMessage('You have signed out.');
+    }
+  };
+
+  const reviewFor = (media: Media) =>
+    reviews.find((item) => item.tmdbId === media.id && item.mediaType === mediaTypeOf(media));
+
+  useEffect(() => {
+    if (!selected) return;
+    const existing = reviews.find((item) => item.tmdbId === selected.id && item.mediaType === mediaTypeOf(selected));
+    setDraftRating(existing?.rating ?? 0);
+    setDraftBody(existing?.body ?? '');
+    // Reset the draft only when a different title is opened or saved reviews change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, reviews]);
+
+  const saveReview = async (media: Media) => {
+    if (!user) {
+      setSelected(null);
+      openAuth('login');
+      setAuthError('Sign in or create an account to rate this title.');
+      return;
+    }
+    if (draftRating < 1) {
+      setMessage('Choose a star rating first.');
+      return;
+    }
+    setReviewSaving(true);
+    try {
+      const response = await fetch(`${API}/reviews/${mediaTypeOf(media)}/${media.id}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating: draftRating, body: draftBody.trim() || null }),
+      });
+      await readJson<{ review: Review }>(response);
+      await loadReviews();
+      setMessage('Your rating has been saved.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not save your rating.');
+    } finally {
+      setReviewSaving(false);
+    }
+  };
+
+  const removeReview = async (media: Media) => {
+    setReviewSaving(true);
+    try {
+      const response = await fetch(`${API}/reviews/${mediaTypeOf(media)}/${media.id}`, { method: 'DELETE', credentials: 'include' });
+      await readJson<{ removed: boolean }>(response);
+      await loadReviews();
+      setMessage('Your rating has been removed.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not remove your rating.');
+    } finally {
+      setReviewSaving(false);
     }
   };
 
@@ -348,17 +426,25 @@ export default function App() {
   const submitSearch = (event: FormEvent) => {
     event.preventDefault();
     setGenre('');
+    setPage(1);
     setActiveSearch(search.trim());
+  };
+
+  const goToPage = (next: number) => {
+    setPage(Math.max(1, Math.min(totalPages, next)));
+    document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const selectGenre = (nextGenre: string) => {
     setGenre(nextGenre);
+    setPage(1);
     setActiveSearch('');
     setSearch('');
   };
 
   const changeMediaType = (nextType: MediaType) => {
     setType(nextType);
+    setPage(1);
     setGenre('');
     setActiveSearch('');
     setSearch('');
@@ -412,7 +498,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="catalog-section">
+          <section className="catalog-section" id="catalog">
             <div className="section-heading">
               <div><div className="eyebrow muted">CURATED FOR YOUR NEXT NIGHT IN</div><h2>Explore the collection</h2></div>
               <div className="type-switch">
@@ -425,15 +511,15 @@ export default function App() {
                 <button className={!genre ? 'genre active' : 'genre'} onClick={() => selectGenre('')}>All genres</button>
                 {genres.map((item) => <button key={item.id} className={genre === String(item.id) ? 'genre active' : 'genre'} onClick={() => selectGenre(String(item.id))}>{item.name}</button>)}
               </div>
-              {activeSearch && <button className="clear-search" onClick={() => { setActiveSearch(''); setSearch(''); }}><X size={14} /> Clear search: {activeSearch}</button>}
+              {activeSearch && <button className="clear-search" onClick={() => { setPage(1); setActiveSearch(''); setSearch(''); }}><X size={14} /> Clear search: {activeSearch}</button>}
             </div>
 
             {loading ? <div className="loading-grid">{Array.from({ length: 8 }).map((_, index) => <div className="skeleton" key={index} />)}</div>
               : items.length ? <div className="movie-grid">
-                {items.slice(0, 20).map((media) => {
+                {items.slice(0, 20).map((media, index) => {
                   const saved = isSaved(media);
                   const key = `${mediaTypeOf(media)}-${media.id}`;
-                  return <article className="movie-card" key={key}>
+                  return <article className="movie-card" key={key} style={{ ['--i' as string]: index } as React.CSSProperties}>
                     <button className="poster-button" onClick={() => void openDetails(media)} aria-label={`View details for ${titleOf(media)}`}>
                       {media.poster_path ? <img src={image(media.poster_path)} alt={`${titleOf(media)} poster`} loading="lazy" /> : <span className="poster-placeholder"><Film size={30} /></span>}
                       <span className="poster-overlay"><Play size={30} fill="currentColor" /> View details</span>
@@ -450,6 +536,11 @@ export default function App() {
                   </article>;
                 })}
               </div> : <div className="empty-state"><Film size={30} /><h3>No titles found</h3><p>Try another search or genre.</p></div>}
+            {!loading && items.length > 0 && totalPages > 1 && <nav className="pager" aria-label="Pagination">
+              <button className="pager-button" onClick={() => goToPage(page - 1)} disabled={page <= 1}><ChevronLeft size={16} /> Previous</button>
+              <span className="pager-count">Page {page} of {totalPages}</span>
+              <button className="pager-button next" onClick={() => goToPage(page + 1)} disabled={page >= totalPages}>Next page <ChevronRight size={16} /></button>
+            </nav>}
           </section>
         </> : <section className="watchlist-page">
           <div className="eyebrow muted">YOUR PERSONAL COLLECTION</div>
@@ -458,15 +549,15 @@ export default function App() {
           {!user ? <div className="empty-state"><Bookmark size={32} /><h3>Your watchlist starts here</h3><p>Sign in to save films and series you want to watch.</p><button className="primary-button" onClick={() => openAuth('register')}>Create your account</button></div>
             : watchlistLoading ? <div className="loading-grid">{Array.from({ length: 4 }).map((_, index) => <div className="skeleton" key={index} />)}</div>
               : watchlist.length ? <div className="movie-grid">
-                {watchlist.map((item) => {
+                {watchlist.map((item, index) => {
                   const media: Media = { id: item.tmdbId, media_type: item.mediaType, title: item.title, poster_path: item.posterPath || null, release_date: item.releaseDate || undefined };
-                  return <article className="movie-card" key={`${item.mediaType}-${item.tmdbId}`}>
+                  return <article className="movie-card" key={`${item.mediaType}-${item.tmdbId}`} style={{ ['--i' as string]: index } as React.CSSProperties}>
                     <button className="poster-button" onClick={() => void openDetails(media)} aria-label={`View details for ${item.title}`}>
                       {item.posterPath ? <img src={image(item.posterPath)} alt={`${item.title} poster`} loading="lazy" /> : <span className="poster-placeholder"><Film size={30} /></span>}
                       <span className="poster-overlay"><Play size={30} fill="currentColor" /> View details</span>
                     </button>
                     <div className="movie-info">
-                      <div><h3>{item.title}</h3><p>{item.mediaType === 'movie' ? 'Movie' : 'TV series'}</p></div>
+                      <div><h3>{item.title}</h3><p>{item.mediaType === 'movie' ? 'Movie' : 'TV series'}{reviewFor(media) ? <> <span>·</span> <span className="mini-stars" aria-label={`You rated this ${reviewFor(media)?.rating} out of 5`}><Star size={11} fill="currentColor" /> {reviewFor(media)?.rating}/5</span></> : null}</p></div>
                       <button className="save-button saved" onClick={() => void removeFromWatchlist(item)} title="Remove from watchlist" aria-label={`Remove ${item.title} from watchlist`}><X size={17} /></button>
                     </div>
                   </article>;
@@ -478,7 +569,6 @@ export default function App() {
       <footer>
         <a className="brand" href="#top"><span className="brand-mark"><Leaf size={17} /></span><span>jet<span>bloom</span></span></a>
         <p>Where stories bloom. Movie and TV data provided by TMDB.</p>
-        <small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
       </footer>
 
       {message && <div className="toast" role="status" onClick={() => setMessage('')}>{message}<button aria-label="Dismiss message" onClick={() => setMessage('')}><X size={14} /></button></div>}
@@ -522,6 +612,18 @@ export default function App() {
               {isSaved(selected) ? <Check size={16} /> : <Plus size={16} />}
               {isSaved(selected) ? 'In your watchlist' : 'Add to watchlist'}
             </button>
+            <div className="rating-box">
+              <h3><Star size={16} /> Your rating</h3>
+              <div className="star-row" role="radiogroup" aria-label="Your rating out of 5">
+                {[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" role="radio" aria-checked={draftRating === value} className={value <= draftRating ? 'star on' : 'star'} onClick={() => setDraftRating(value)} aria-label={`${value} star${value > 1 ? 's' : ''}`}><Star size={22} fill={value <= draftRating ? 'currentColor' : 'none'} /></button>)}
+              </div>
+              <textarea className="review-note" value={draftBody} onChange={(event) => setDraftBody(event.target.value)} placeholder="Add a private note (optional)" maxLength={1000} rows={3} aria-label="Your private note" />
+              <div className="rating-actions">
+                <button className="primary-button" type="button" onClick={() => void saveReview(selected)} disabled={reviewSaving}>{reviewSaving ? 'Saving...' : reviewFor(selected) ? 'Update rating' : 'Save rating'}</button>
+                {reviewFor(selected) && <button className="text-button" type="button" onClick={() => void removeReview(selected)} disabled={reviewSaving}>Remove</button>}
+              </div>
+              {!user && <p className="rating-hint">Sign in to save your rating.</p>}
+            </div>
             {trailer && <div className="trailer-wrap"><h3><Play size={16} /> Official trailer</h3><iframe src={trailer} title={`${titleOf(selected)} trailer`} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></div>}
             {!trailer && trailerUnavailable && !detailsLoading && <div className="trailer-empty"><Play size={16} /> No YouTube trailer is available for this title right now.</div>}
           </div>
